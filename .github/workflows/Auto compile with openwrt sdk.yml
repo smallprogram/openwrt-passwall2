@@ -19,7 +19,7 @@ env:
   package_names: "chinadns-ng geoview tcping shadowsocks-rust shadowsocksr-libev simple-obfs sing-box v2ray-geodata v2ray-plugin xray-core"
   package_release: "chinadns-ng geoview tcping shadowsocks-rust shadowsocksr-libev simple-obfs sing-box v2ray-geoip v2ray-geosite v2ray-plugin xray-core"
   passwall2_packages: "luci-app-passwall2"
-  sdk_suffix: "-openwrt-25.12"
+  sdk_suffix: "-25.12.7"
 
 permissions:
   contents: write

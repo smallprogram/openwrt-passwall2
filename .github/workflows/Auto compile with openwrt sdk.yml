@@ -18,7 +18,7 @@ env:
   packages: Openwrt-Passwall/openwrt-passwall-packages
   package_names: "chinadns-ng geoview tcping shadowsocks-rust shadowsocksr-libev simple-obfs sing-box v2ray-geodata v2ray-plugin xray-core"
   package_release: "chinadns-ng geoview tcping shadowsocks-rust shadowsocksr-libev simple-obfs sing-box v2ray-geoip v2ray-geosite v2ray-plugin xray-core"
-  passwall2_packages: "luci-app-passwall2 luci-i18n-passwall2-fa luci-i18n-passwall2-ru luci-i18n-passwall2-zh-cn luci-i18n-passwall2-zh-tw"
+  passwall2_packages: "luci-app-passwall2"
 
 permissions:
   contents: write

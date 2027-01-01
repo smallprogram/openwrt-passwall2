@@ -1,6 +1,6 @@
 #
 # Copyright (c) 2022-2023 SMALLPROGRAM <https://github.com/smallprogram>
-# Description: Auto compile with Matrix
+# Description: Auto compile with smallprogram/gh-action-sdk
 #
 name: "Auto compile with openwrt sdk"
 on:
@@ -19,6 +19,7 @@ env:
   package_names: "chinadns-ng geoview tcping shadowsocks-rust shadowsocksr-libev simple-obfs sing-box v2ray-geodata v2ray-plugin xray-core"
   package_release: "chinadns-ng geoview tcping shadowsocks-rust shadowsocksr-libev simple-obfs sing-box v2ray-geoip v2ray-geosite v2ray-plugin xray-core"
   passwall2_packages: "luci-app-passwall2"
+  sdk_suffix: "-openwrt-25.12"
 
 permissions:
   contents: write
@@ -51,7 +52,7 @@ jobs:
           prerelease=$([ "${{ github.ref_name }}" == "main" ] && echo false || echo true)
           echo "prerelease=${prerelease}" >> $GITHUB_OUTPUT
 
-          remote_latest_version=$(curl --http1.1 --retry 3 -fsSL "${{ env.url_tags }}" | jq -r '.tag_name' || true)
+          remote_latest_version=$(curl --http1.1 --retry 3 --retry-delay 2 -fsSL "${{ env.url_tags }}" | jq -r '.tag_name' || true)
 
           if [ -z "$remote_latest_version" ] || [ "$remote_latest_version" = "null" ]; then
             echo "Failed to fetch remote tags"
@@ -87,18 +88,14 @@ jobs:
           body_path: release.txt
 
   job_build_passwall2:
-    name: Build passwall2 (${{ matrix.format.pkg_format }})
+    name: Build passwall2 (${{ matrix.pkg_format }})
     needs: job_check
     if: needs.job_check.outputs.has_update == 'true'
     runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
-        format:
-          - pkg_format: apk
-            sdk_suffix: "-openwrt-25.12"
-          - pkg_format: ipk
-            sdk_suffix: "-openwrt-24.10"
+        pkg_format: [apk, ipk]
     steps:
       - name: Checkout passwall2
         uses: actions/checkout@main
@@ -111,10 +108,10 @@ jobs:
           mkdir -p "${{ github.workspace }}/artifacts"
           mkdir -p "${{ github.workspace }}/upload"
 
-      - name: Compile passwall2 [${{ matrix.format.pkg_format }}]
-        uses: openwrt/gh-action-sdk@main
+      - name: Compile passwall2 [${{ matrix.pkg_format }}]
+        uses: smallprogram/gh-action-sdk@main
         env:
-          ARCH: x86-64${{ matrix.format.sdk_suffix }}
+          ARCH: x86-64${{ env.sdk_suffix }}
           FEEDNAME: passwall2
           FEED_DIR: ${{ github.workspace }}/feed_passwall2
           EXTRA_FEEDS: "src-git|passwall_packages|https://github.com/${{ env.packages }}.git;main"
@@ -122,15 +119,35 @@ jobs:
           ARTIFACTS_DIR: ${{ github.workspace }}/artifacts
           NO_REFRESH_CHECK: 1
           NO_SHFMT_CHECK: 1
+          PRE_BUILD_SCRIPT: |
+            if [ "${{ matrix.pkg_format }}" = "ipk" ]; then
+              if [ -f .config ]; then
+                sed -i 's/^CONFIG_USE_APK=y/# CONFIG_USE_APK is not set/' .config
+              fi
+              config_apk_line=$(grep -n "USE_APK" Config-build.in | awk -F ':' '{print $1}' || true)
+              if [ -n "$config_apk_line" ] && sed -n "$((config_apk_line + 2))p" Config-build.in | grep -q "default y"; then
+                sed -i "$((config_apk_line + 2))s/y/n/" Config-build.in
+              fi
+            fi
 
-      - name: Collect passwall2 [${{ matrix.format.pkg_format }}]
+            {
+              echo "CONFIG_LUCI_LANG_fa=y"
+              echo "CONFIG_LUCI_LANG_ru=y"
+              echo "CONFIG_LUCI_LANG_zh_Hans=y"
+              echo "CONFIG_LUCI_LANG_zh_Hant=y"
+            } >> .config
+
+      - name: Collect passwall2 [${{ matrix.pkg_format }}]
         id: collect
         run: |
-          find "${{ github.workspace }}/artifacts" -type f -name "luci-*.${{ matrix.format.pkg_format }}" -exec cp {} "${{ github.workspace }}/upload/" \;
+          find "${{ github.workspace }}/artifacts/bin/packages" \
+            -path "*/passwall2/*" -type f -name "luci-*.${{ matrix.pkg_format }}" \
+            -exec cp {} "${{ github.workspace }}/upload/" \;
           ls -la "${{ github.workspace }}/upload/"
+          [ -n "$(ls -A "${{ github.workspace }}/upload")" ] || { echo "No luci-*.${{ matrix.pkg_format }} found"; exit 1; }
           echo "status=success" >> $GITHUB_OUTPUT
 
-      - name: Upload passwall2 [${{ matrix.format.pkg_format }}] to release
+      - name: Upload passwall2 [${{ matrix.pkg_format }}] to release
         uses: softprops/action-gh-release@v3
         if: steps.collect.outputs.status == 'success'
         env:
@@ -154,18 +171,14 @@ jobs:
             --ref main
 
   job_auto_compile:
-    name: build (${{ matrix.target.platform }} / ${{ matrix.format.pkg_format }})
+    name: build (${{ matrix.target.platform }} / ${{ matrix.pkg_format }})
     if: ${{ needs.job_check.outputs.has_update == 'true' && needs.job_check.outputs.prerelease == 'false' }}
     needs: job_check
     runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
-        format:
-          - pkg_format: apk
-            sdk_suffix: "-openwrt-25.12"
-          - pkg_format: ipk
-            sdk_suffix: "-openwrt-24.10"
+        pkg_format: [apk, ipk]
         target:
           - platform: x86_64
             sdk_arch: x86-64
@@ -210,29 +223,79 @@ jobs:
           mkdir -p "${{ github.workspace }}/artifacts"
           mkdir -p "${{ github.workspace }}/upload"
 
-      - name: Compile packages [${{ matrix.format.pkg_format }}]
-        uses: openwrt/gh-action-sdk@main
+      - name: Compile packages [${{ matrix.pkg_format }}]
+        uses: smallprogram/gh-action-sdk@main
         env:
-          ARCH: ${{ matrix.target.sdk_arch }}${{ matrix.format.sdk_suffix }}
+          ARCH: ${{ matrix.target.sdk_arch }}${{ env.sdk_suffix }}
           FEEDNAME: passwall_packages
           FEED_DIR: ${{ github.workspace }}/feed_packages
           PACKAGES: ${{ env.package_names }}
           ARTIFACTS_DIR: ${{ github.workspace }}/artifacts
           NO_REFRESH_CHECK: 1
           NO_SHFMT_CHECK: 1
+          PRE_BUILD_SCRIPT: |
+            echo "Start applying the patch"
 
-      - name: Organize ${{ matrix.format.pkg_format }} files
+            if [ "${{ matrix.pkg_format }}" = "ipk" ]; then
+              if [ -f .config ]; then
+                sed -i 's/^CONFIG_USE_APK=y/# CONFIG_USE_APK is not set/' .config
+              fi
+              config_apk_line=$(grep -n "USE_APK" Config-build.in | awk -F ':' '{print $1}' || true)
+              if [ -n "$config_apk_line" ] && sed -n "$((config_apk_line + 2))p" Config-build.in | grep -q "default y"; then
+                sed -i "$((config_apk_line + 2))s/y/n/" Config-build.in
+              fi
+            fi
+
+            rm -rf temp_resp
+            git clone --depth 1 -b master --single-branch https://github.com/openwrt/packages.git temp_resp
+            echo "update golang version"
+            rm -rf feeds/packages/lang/golang
+            cp -r temp_resp/lang/golang feeds/packages/lang
+
+            # echo "update rust version"
+            # rm -rf feeds/packages/lang/rust
+            # cp -r temp_resp/lang/rust feeds/packages/lang
+
+            rm -rf temp_resp
+
+            git clone --depth 1 -b main --single-branch https://github.com/openwrt/openwrt.git temp_resp
+            cp -f temp_resp/scripts/patch-kernel.sh scripts/
+            rm -rf temp_resp
+
+            # echo "fixed rust host build error"
+            # sed -i 's/--set=llvm\.download-ci-llvm=true/--set=llvm.download-ci-llvm=false/' feeds/packages/lang/rust/Makefile
+            # grep -q -- '--ci false \\' feeds/packages/lang/rust/Makefile || sed -i '/x\.py \\/a \        --ci false \\' feeds/packages/lang/rust/Makefile
+
+            ./scripts/feeds update -i
+            ./scripts/feeds install -a
+
+            echo "Patch application completed"
+
+      - name: Organize ${{ matrix.pkg_format }} files
         id: organize
         run: |
           mkdir -p tmp_upload
-          for prefix in ${{ env.package_release }}; do
-            find "${{ github.workspace }}/artifacts" -type f -name "${prefix}*.${{ matrix.format.pkg_format }}" -exec cp {} tmp_upload/ \;
+          shopt -s nullglob
+          for src_dir in "${{ github.workspace }}"/artifacts/bin/packages/*/{packages,passwall_packages}; do
+            [[ -d "$src_dir" ]] || continue
+            echo "Scanning: $src_dir"
+
+            for prefix in ${{ env.package_release }}; do
+              for file in "$src_dir"/"$prefix"*.${{ matrix.pkg_format }}; do
+                [[ -f "$file" ]] || continue
+                filename=$(basename "$file")
+                echo "  Found: $filename"
+                cp -r "$file" "tmp_upload/"
+              done
+            done
           done
+
           ls -la tmp_upload/
-          zip -jr "${{ github.workspace }}/upload/packages_${{ matrix.format.pkg_format }}_${{ matrix.target.platform }}.zip" tmp_upload/*
+          [ -n "$(ls -A tmp_upload)" ] || { echo "No *.${{ matrix.pkg_format }} files collected"; exit 1; }
+          zip -jr "${{ github.workspace }}/upload/packages_${{ matrix.pkg_format }}_${{ matrix.target.platform }}.zip" tmp_upload/*
           echo "status=success" >> $GITHUB_OUTPUT
 
-      - name: Upload ${{ matrix.format.pkg_format }} release
+      - name: Upload ${{ matrix.pkg_format }} release
         uses: softprops/action-gh-release@v3
         if: steps.organize.outputs.status == 'success'
         env:
@@ -244,7 +307,7 @@ jobs:
   job_update_release_info:
     name: Update release info
     needs: [job_check, job_auto_compile]
-    if: ${{ needs.job_check.outputs.has_update == 'true' && needs.job_check.outputs.prerelease == 'false' && needs.job_auto_compile.result == 'success' }}
+    if: ${{ always() && needs.job_check.result == 'success' && needs.job_check.outputs.has_update == 'true' && needs.job_check.outputs.prerelease == 'false' && !cancelled() }}
     runs-on: ubuntu-26.04
     steps:
       - name: Checkout passwall-packages
